@@ -1,0 +1,711 @@
+---
+title: "CHEP 806 Final Project: Reanalysis of Ackerman (2026)"
+author: "Zuleika Gasimova"
+date: ""
+output:
+  bookdown::pdf_document2:
+    latex_engine: xelatex
+    number_sections: true
+    toc: false
+fontsize: 12pt
+mainfont: "Times New Roman"
+geometry: margin=1in
+linestretch: 1
+header-includes:
+  - \usepackage{float}
+  - \floatplacement{figure}{H}
+  - \floatplacement{table}{H}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center")
+
+library(dplyr)      # data wrangling
+library(tidyr)      # crossing() for the person-lines plot
+library(tibble)     # rownames_to_column() for random effects
+library(ggplot2)    # all figures
+library(lme4)       # glmer (logistic mixed model)
+library(lmerTest)   # lmer with p-values (Satterthwaite)
+library(emmeans)    # emtrends / emmeans for slopes and predictions
+library(survival)   # Surv, coxph, survfit, cox.zph
+library(knitr)      # kable tables
+library(bookdown)
+```
+
+AI Use: Claude (Opus 5.5; Anthropic, 2026) was used to help with conceptual visualizations, develop the R code for figures and tables, proofread and edit portions of the text for clarity and conciseness. All content was created and analyses run, checked, and interpreted by the author.
+
+\begin{center}
+\end{center}
+
+# Introduction
+
+Deciding  when to stop pursuing a task (or a goal) at hand can be consequential: quitting too early forfeits potential rewards, while quitting too late wastes valuable time. This dilemma applies to many decisions we make every-day from a student deciding when to stop working on an exam question, a researcher pursuing an unpromising project, etc. Formally, this dilemma is known as the optimal stopping problem (Analytis et al., 2019). As agent works toward the completion of a task, for each moment $t$ she observes a quantity $X(t)$ that summarises how well the task is going, such as current progress on task (or an estimate of the chance of success) that changes stochastically over time. At each moment the agent must choose between two actions, continuing or stopping, and a stopping rule specifies which action to take for every combination of the current value $X(t)$ and the time already spent $t$. Thus, a stopping rule can be defined by a stopping boundary $b(t)$: the value of $X(t)$ below which stopping becomes preferable to continuing at time $t$ such that the agent quits at the first moment $X(t)$ falls below $b(t)$. Whether this boundary is constant or changes over time is a substantive question, because it determines how long an agent persists and when it quits.
+
+Research on metacognition studies the same problem from the perspective of the agent, or decision-maker (hereafter, DM), by describing how the DM monitors her progress on a task and uses this subjective assessment to control the allocation of effort, for example to decide when to stop (Ackerman & Thompson, 2017). In many real-life situations, the objective value of $X(t)$ is not observable to the DM: a student cannot see whether her answer is correct, only how likely it seems to be correct. Metacognitive models therefore replace $X(t)$ with the DM's own estimate of it, $\hat{X}(t)$, and define the stopping boundaries on this subjective scale. In metacogniton research, $\hat{X}(t)$ is operationalized as DM's subjective sense of how well the task is going. In the studies considered here, $\hat{X}(t)$ is measured as confidence: the DM's rated probability that her current answer is correct.
+
+The Diminishing Criterion Model (Ackerman, 2014) proposes that the DM keeps working on a problem until her confidence reaches a submit criterion, $b_S(t)$, which relaxes over time: the longer she works, the less confident she needs to be before she submits. In the first minute on an exam question, a student may write down an answer only if she is nearly certain. After ten minutes, she may settle for one that is merely probably right, because further thinking is unlikely to help much and the time is needed elsewhere. The model also assumes an internal time limit, $T$, at which she stops regardless of her confidence.
+
+In this model, a DM with low confidence should keep thinking until $T$. In practice, however, people often quit early and with low confidence. To account for this, Ackerman added a third stopping rule, the opt-out criterion, $b_Q(t)$: when confidence falls below it, the DM opts out, that is, she withholds an answer rather than submitting one. The DM thus submits when confidence is above $b_S(t)$, opts out when it is below $b_Q(t)$, and keeps thinking in between until $T$. Hereafter, I refer to opting out as quitting. 
+
+```{r fig-ackerman, out.width = "65%", fig.cap = "The two-criterion model of Ackerman (2014; 2026) (illustrative). The DM keeps thinking while confidence $\\hat{X}(t)$ lies between the opt-out criterion $b_Q(t)$ and the submit criterion $b_S(t)$. She submits when confidence rises above $b_S(t)$, opts out when it falls below $b_Q(t)$, and stops at the time limit $T$ otherwise."}
+knitr::include_graphics("figures/Fig_Ackerman_model.png")
+```
+
+The key question raised by the paper (Ackerman, 2026) that I review here is how the opt out criterion $b_Q(t)$ changes as time is invested, and three possibilities can be distinguished. First, the criterion could fall as time passes: the longer the DM has worked, the less confident she must be before she quits. For example, someone who has spent twenty minutes on a crossword clue may keep at it even when she feels she is getting nowhere, because walking away would mean those twenty minutes were wasted (Arkes & Blumer, 1985). Secomd, the criterion could rise as time passes: late in a trial, the DM would quit at a confidence level that early on would have kept her thinking. For example, a student who is unsure of an exam answer after one minute may reasonably keep trying, because there is still a good chance of working it out. If she is equally unsure after ten minutes, the same uncertainty tells her something different: she is stuck, more time is unlikely to help, and that time could be better spent on other questions (Metcalfe & Kornell, 2005). Third, the criterion could be flat or not a function of time: the same confidence level leads the DM to quit whether she has thought for 5 seconds or for 40.
+
+```{r fig-versions, out.width = "100%", fig.cap = "Three possible time courses of the opt-out criterion $b_Q(t)$ (dashed), shown with a falling submit criterion $b_S(t)$ (solid) (illustrative). (a) Falling, as predicted by sunk cost. (b) Rising, as predicted by an increasing cost of time. (c) Flat, the prediction and conclusion of [3]."}
+knitr::include_graphics("figures/Fig_versions.png")
+```
+
+In three experiments, Ackerman (2026) found that the correlation between response time and confidence was negative for submitted answers, as expected if the submit criterion falls over time, but close to zero for quit trials. This null result held in a combined analysis of all three experiments, which Ackerman took to show that the opt-out criterion uses "confidence as the sole parameter" 
+
+## Current report
+
+This report focuses on Experiment 2, which was designed to experimentally test the conditions under which opt-out criterion could vary as a function of time. Participants worked under one of three incentive schemes: a balanced control condition, an efficiency condition that rewarded working quickly, and a loss condition that tenalised wrong answers, making quitting more attractive. Loss roughly doubled the quit rate, whereas efficiency did not change it, but the correlations followed the same pattern in all three conditions (submitted: mean $r$ from −.38 to −.46; quit: −.11 to .00). Ackerman therefore concluded that the quit criterion is flat.
+
+Below, I reanalyse Experiment 2 of Ackerman (2026) using the publicly available data. I argue that the original analysis is poorly suited to answer the central question of the paper, that is, whether the data support a flat (time-independent) opt-out criterion. I also examine whether the current experimental design and the data can establish what they can and cannot say about the time-varying boundaries predicted by normative models of stopping.
+ 
+# Data
+
+The data are from Experiment 2 of Ackerman (2026), publicly available on the Open Science Framework at https://osf.io/ khmsj/?view_only=de9ca5b10174446e80b8825545a7e240. The shared data already exclude the nine participants screened out by the original author, who excluded any participant failing two or more of six data-quality checks as specified in the paper. Data were downloaded as Exp2_Prolific.xlsx, and variable names were recoded for clarity. The recoded dataset and all code is available at https://github.com/zuleikagasimova/CHEP_project
+
+```{r Data, include=FALSE}
+data_original<-readxl::read_excel("Exp2 Prolific.xlsx")
+
+data_recode<- data_original %>% 
+  rename_with(tolower)  %>% 
+  mutate(across(where(is.character), tolower)) %>% 
+  rename(pid = 'annonymized_username', item = 'question_id',
+         time = 'rt')  %>%
+    mutate (accuracy = case_when ((accuracy == '100') ~ 1, TRUE ~ 0),
+            decision =  case_when ((decision == 'submit') ~ 'submit', TRUE ~ 'opt_out'),
+            submit =  case_when ((decision == 'submit') ~ 1, TRUE ~ 0), # Event: 1 = Submitted an answer, 0 = Opted out/quit
+            opt_out =  case_when ((decision == 'submit') ~ 0, TRUE ~ 1), # Event: 1 = Opted out/quit, 0 = Submitted an answer
+            submit_time = case_when(submit == '1' ~ time, TRUE ~ NA_real_),
+            opt_out_time = case_when(opt_out == '1' ~ time, TRUE ~ NA_real_), 
+            submit_confidence = case_when(submit == '1' ~ confidence, TRUE ~ NA_real_),
+            opt_out_confidence = case_when(opt_out == '1' ~ confidence, TRUE ~ NA_real_))
+```
+
+The variables used here are listed in Table 1.
+
+Table 1. Variables used in the analysis.
+
+| Variable             | Description                                              |
+|:---------------------|:---------------------------------------------------------|
+| `pid`                | Participant identifier (N=191)                           |
+| `condition`          | Incentive condition: balanced (reference), efficiency, loss |
+| `item`               | Problem identifier (n=35)                                |
+| `time`               | Response time (ms)                                       |
+| `confidence`         | Confidence rating (25--100)                              |
+| `decision`           | Type of decision: submit or quit (`opt_out`)             |
+| `submit`, `opt_out`  | Indicators (0/1) for a submitted or quit trial           |
+| `accuracy`           | Whether the selected answer was correct (0/1)            |
+
+
+The sample comprises 191 adults recruited online through Prolific. They were randomly assigned to the balanced (control, $n = 66$), efficiency ($n = 62$) or loss ($n = 63$) conditions.The data are in long format, with one row per trial, resulting in 6,628 trials of which 1,030 (15.5%) ended in a quit and 5,598 in a submission.
+
+In the original analysis, Ackerman (2026) computed for each participant, the Pearson correlation between response time and confidence, separately for submitted and quit trials, and then tested whether the mean correlation in each condition differed from zero. Several features of the data make this analytic approach not ideal to answer the paper's research questions:
+
+1. From N=191 participants, 59 never quit, and many of those who did quit only once or twice. Computing within-participant correlations for quit trials separately therefore excludes every participant with fewer than three quits. With one or two observations, a correlation is undefined or trivially ±1. For many of the remaining participants, the correlation rests on very few trials.
+
+2.By analysing quit trials on their own, the original analysis ignores what submitted trials reveal about quitting. A trial that ended in a submission after 20 s shows that, for 20 s, the participant did not quit. In survival terms, this is a censored observation. Discarding these trials has two consequences. First, most of the data are thrown away (84% of trials ended in a submission). Second, the remaining quit trials are a selected subset: they are, by definition, the trials in which confidence stayed low enough for the participant to quit. Relating confidence to time only within this subset cannot reveal how the risk of quitting depends on time, because it never compares trials that ended in a quit with trials that were still in progress at the same moment.
+
+```{r tab-quit, include = FALSE}
+quit_counts <- data_recode %>%
+  group_by(condition, pid) %>%
+  summarise(n_quit = sum(decision == "opt_out"), .groups = "drop") %>%
+  group_by(condition) %>%
+  summarise(`Never quit`        = sum(n_quit == 0),
+            `Quit once`         = sum(n_quit == 1),
+            `Quit twice`        = sum(n_quit == 2),
+            `Quit 3+ times`     = sum(n_quit >= 3),
+            `Excluded (< 3 quits)` = sum(n_quit < 3),
+            `Median quits`      = median(n_quit))
+
+tab3 <- t(as.matrix(quit_counts[, -1]))
+colnames(tab3) <- c("Balanced", "Efficiency", "Loss")
+
+knitr::kable(tab3, caption = "Number of quits per participant, by condition.",
+             booktabs = TRUE, align = "r", digits = 0)
+```
+
+3. Confidence on quit trials is compressed near the bottom of the scale. A floor limits how much confidence on quit trials can vary, and therefore how much it can co-vary with response time. This weakens the original correlational test as well as the mixed models that will be described below. Ackerman (2026) argued that there was sufficient room for variation, because participants quit with confidence reliably above chance. 
+
+```{r conf-hist, echo = FALSE, fig.width = 6.5, fig.height = 3, fig.cap = "Distribution of confidence ratings for submitted and quit trials. The dashed line marks chance level (25\\%), the lowest point of the scale."}
+ggplot(data_recode, aes(x = confidence)) +
+  geom_histogram(binwidth = 5, boundary = 25, fill = "grey60", colour = "white") +
+  geom_vline(xintercept = 25, linetype = "dashed") +
+  facet_wrap(~ decision, scales = "free_y",
+             labeller = as_labeller(c(submit = "Submitted", opt_out = "Quit"))) +
+  labs(x = "Confidence (%)", y = "Number of trials") +
+theme_classic()
+```
+
+4. All participants solved the same 35 problems, and problems may differ in how often they are solved correctly and how often they are quit. Harder problems may take longer, receive lower confidence and be quit more often, so differences between problems can produce, or hide, a relationship between time and confidence. Per-participant correlations treat every trial as interchangeable and cannot separate these effects. The models in Section 3 therefore include a random effect for problems (i.e. items).
+
+```{r items, include = FALSE, fig.width = 4.5, fig.height = 3.5, fig.cap = "Accuracy and quit rate for each of the 35 problems. Each point is one problem."}
+item_tab <- data_recode %>%
+  group_by(item) %>%
+  summarise(accuracy  = mean(accuracy) * 100,
+            quit_rate = mean(decision == "opt_out") * 100)
+
+ggplot(item_tab, aes(x = accuracy, y = quit_rate)) +
+  geom_point() +
+  labs(x = "Accuracy (% correct)", y = "Quit rate (% of trials)") +
+  theme_classic()
+
+# numbers for the text:
+# range(item_tab$accuracy); range(item_tab$quit_rate)
+```
+
+5. The original analysis relates response time to the confidence of trials that ended in a quit. A quit, however, only tells us that confidence was below the opt-out criterion at the moment of quitting. It does not tell us where the criterion was. Quit trials can have any confidence between the bottom of the scale and the criterion, so their average lies somewhere below the criterion, at a level that depends on how far below it people typically were. A flat average is therefore compatible with a flat criterion, but also with a criterion that rises over time while late quits occur at a similar confidence to early ones. The correlation describes the middle of the distribution of quit confidence, whereas the criterion is its upper edge. Estimating the criterion requires comparing quit trials with trials that ended differently at the same moment, which is what I argue that the logistic and survival models in sections below. 
+
+# Method
+
+The analysis had four steps: (1) a replication of the original correlations; (2) linear mixed models of confidence; (3) a logistic mixed model of the decision to quit rather than submit; and (4) survival models of the time to quitting and to submitting. All code is available in the repository linked at the end of this section.
+
+Variables. Response time was log-transformed to reduce its skew. To separate effects within participants from differences between them, response time and confidence were each split into two parts: the participant's average over all her trials (the between-person part) and each trial's deviation from that average (the within-person part).The within-person part captures whether a trial was slow, or low in confidence, for that participant. Confidence was rescaled so that its effects refer to a 10-point change. Condition was coded with the balanced condition as the reference.
+
+Step 1: Replication. Following Ackerman (2026), I computed for each participant the Pearson correlation between response time and confidence, separately for submitted and quit trials, for participants with at least three trials of that type. I then tested the mean correlation in each condition against zero with one-sample $t$ tests.
+
+Step 2: Linear mixed models. I modelled confidence as a function of response time, decision type (submit or quit), their interaction and condition. Each participant had her own baseline confidence and her own response-time slope, and each problem had its own baseline. Unlike the original analysis, this uses all trials, weights participants by how much data they contribute, and accounts for differences between problems. The key quantity is the slope of confidence on response time for quit trials: a flat opt-out criterion, as tested in, predicts a slope of zero. Models with and without condition interactions were compared by likelihood-ratio tests.
+
+Model 1 used log response time centred at the overall mean.
+Model 2 added interactions with condition.
+Models 3 and 4 repeated Models 1 and 2 using the within/between split of response time.
+
+Step 3: Logistic mixed model. I modelled the probability that a trial ended in a quit rather than a submission, as a function of within- and between-person confidence, within- and between-person response time, and condition. Participants and problems each had their own baseline. From this model, I computed the confidence level at which quitting and submitting are equally likely, for trials of different lengths. If the opt-out criterion is flat, this boundary should not change with response time. I tested whether adding interactions of response time with confidence and with condition improved the model.
+
+Step 4: In this data, each trial can end in only one way, these are competing events (a quit or a submission), making it suitable for survival analysis. I modelled each with its own Cox proportional hazards model (Cox, 1972): the quit model estimates the hazard of quitting, that is, how quickly trials that are still in progress end in a quit; the submit model does the same for submitting; in each model, trials that ended in the other way are treated as censored: they show that the event had not happened up to that point. Both models included within- and between-person confidence and condition, with standard errors adjusted for the clustering of trials within participants.
+
+# Results
+
+## Descriptive statistics
+
+Table 3 sumarrises the data by condition. Participants submitted most answers and quit on 12% of trials in the balanced and efficiency conditions, and on 23% in the loss condition. Confidence was much lower on quit trials (44–50%) than on submitted trials (about 81%). 
+
+```{r desc, echo = FALSE}
+
+desc <- data_recode %>%
+  group_by(condition) %>%
+  summarise(
+    n_participants          = n_distinct(pid),
+    submit_rate             = mean(submit, na.rm = TRUE) * 100,
+    opt_out_rate            = mean(opt_out, na.rm = TRUE) * 100,
+    mean_confidence         = mean(confidence, na.rm = TRUE),
+    mean_submit_confidence  = mean(submit_confidence, na.rm = TRUE),
+    mean_opt_out_confidence = mean(opt_out_confidence, na.rm = TRUE),
+    mean_accuracy           = mean(accuracy, na.rm = TRUE) * 100,
+    mean_submit_time        = mean(submit_time, na.rm = TRUE) / 1000,
+    mean_opt_out_time       = mean(opt_out_time, na.rm = TRUE) / 1000)
+
+# flip: conditions become columns, measures become rows
+tab <- t(as.matrix(desc[, -1]))
+colnames(tab) <- c("Balanced", "Efficiency", "Loss")
+
+# participants as whole numbers, everything else with one decimal
+tab <- rbind(sprintf("%.0f", tab[1, ]),
+             apply(tab[-1, ], 2, function(x) sprintf("%.1f", x)))
+rownames(tab) <- c("Participants",
+                   "Submitted trials (%)",
+                   "Quit trials (%)",
+                   "Confidence, all trials",
+                   "Confidence, submitted",
+                   "Confidence, quit",
+                   "Accuracy (%)",
+                   "RT, submitted (sec)",
+                   "RT, quit (sec)")
+
+knitr::kable(tab, caption = "Descriptive statistics by condition (means).",
+             booktabs = TRUE, align = "r")
+
+```
+
+```{r quit-hist, include=FALSE}
+opt_out_med_rt <- median(data_recode$opt_out_time / 1000, na.rm = TRUE)
+opt_out_mean_rt <- mean(data_recode$opt_out_time / 1000, na.rm = TRUE)
+
+data_recode %>%
+  filter(!is.na(opt_out_time)) %>%
+  mutate(opt_out_time_s = opt_out_time / 1000) %>%
+  ggplot(aes(x = opt_out_time_s)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 40, 
+                 fill = "grey80", colour = "white") +
+  geom_density(colour = "steelblue", linewidth = 1) +
+# then in both plots replace the geom_vlines with:
+geom_vline(xintercept = opt_out_med_rt, linetype = "dashed", colour = "red") +
+geom_vline(xintercept = opt_out_mean_rt, linetype = "dashed", colour = "orange") +
+  labs(x = "Time before Opting-out", y = "Density",
+       title = "Distribution of Reaction Times (RTs)",
+       subtitle = "Red = median, Orange = mean") +
+  theme_minimal()
+
+submit_med_rt <- median(data_recode$submit_time / 1000, na.rm = TRUE)
+submit_mean_rt <- mean(data_recode$submit_time / 1000, na.rm = TRUE)
+
+data_recode %>%
+  filter(!is.na(submit_time)) %>%
+  mutate(submit_time_s = submit_time / 1000) %>%
+  ggplot(aes(x = submit_time_s)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 40, 
+                 fill = "grey80", colour = "white") +
+  geom_density(colour = "steelblue", linewidth = 1) +
+# then in both plots replace the geom_vlines with:
+geom_vline(xintercept = submit_med_rt, linetype = "dashed", colour = "red") +
+geom_vline(xintercept = submit_mean_rt, linetype = "dashed", colour = "orange") +
+  labs(x = "Time before Submitting", y = "Density",
+       title = "Distribution of Reaction Times (RTs)",
+       subtitle = "Red = median, Orange = mean") +
+  theme_minimal()
+
+
+data_recode %>% group_by(decision) %>%
+  summarise(n = n(), median = median(time), q25 = quantile(time, .25),
+            q75 = quantile(time, .75), p95 = quantile(time, .95))
+ggplot(data_recode, aes(time, colour = decision)) + geom_density() + scale_x_log10()
+```
+
+## Replication of the original analysis
+
+The per-participant correlations reproduced the values reported in Ackerman(2026) exactly. For submitted answers, the mean correlation between response time and confidence was clearly negative in all conditions. For quit trials, it was close to zero.
+
+```{r replication, include = FALSE}
+corr_data <- data_recode %>%
+  group_by(pid, condition) %>%
+  summarise(
+    n_submit = sum(!is.na(submit_confidence) & !is.na(submit_time)),
+    r_submit = if (n_submit >= 3)
+                 cor(submit_confidence, submit_time, use = "complete.obs") else NA_real_,
+    n_optout = sum(!is.na(opt_out_confidence) & !is.na(opt_out_time)),
+    r_optout = if (n_optout >= 3)
+                 cor(opt_out_confidence, opt_out_time, use = "complete.obs") else NA_real_,
+    .groups = "drop")
+
+rep_tab <- corr_data %>%
+  group_by(condition) %>%
+  summarise(r_sub   = mean(r_submit, na.rm = TRUE),
+            p_sub   = t.test(r_submit, mu = 0)$p.value,
+            n_sub   = sum(!is.na(r_submit)),
+            r_quit  = mean(r_optout, na.rm = TRUE),
+            p_quit  = t.test(r_optout, mu = 0)$p.value,
+            n_quit  = sum(!is.na(r_optout)))
+```
+
+```{r tab-4, include=FALSE}
+tab4 <- rbind(
+  "Submitted: mean r"        = sprintf("%.2f", rep_tab$r_sub),
+  "Submitted: p"             = sprintf("%.3f", rep_tab$p_sub),
+  "Submitted: participants"  = rep_tab$n_sub,
+  "Quit: mean r"             = sprintf("%.2f", rep_tab$r_quit),
+  "Quit: p"                  = sprintf("%.3f", rep_tab$p_quit),
+  "Quit: participants"       = rep_tab$n_quit)
+colnames(tab4) <- c("Balanced", "Efficiency", "Loss")
+
+knitr::kable(tab4, booktabs = TRUE, align = "r")
+```
+
+## Linear mixed models of confidence
+
+Figure 7 reproduces the original binned figure from Ackerman (2026): within each participant and decision type, trials were divided into fifths by response time, and mean confidence was plotted for each fifth. As in the original, confidence on submitted trials falls with response time, while confidence on quit trials appears nearly flat.
+
+```{r rep-fig, fig.width = 7, fig.height = 3, fig.cap = "Replication of the original binned figure: mean confidence (± SE) for each fifth of response times, computed within each participant and decision type."}
+data_lmer <- data_recode %>%
+  mutate(withhold = case_when(decision == "opt_out" ~ 1, TRUE ~ 0),
+         logtime  = log(time),
+         logtime_c = logtime - mean(logtime),
+         condition = relevel(factor(condition), ref = "balanced"))
+
+bins <- data_lmer %>%
+  mutate(rt_s = time / 1000) %>%
+  group_by(pid, withhold) %>%
+  mutate(bin = ntile(rt_s, 5)) %>%
+  group_by(condition, withhold, bin) %>%
+  summarise(x = mean(rt_s), y = mean(confidence),
+            se = sd(confidence) / sqrt(n()), .groups = "drop")
+
+ggplot(bins, aes(x, y, shape = factor(withhold), linetype = factor(withhold))) +
+  geom_line() +
+  geom_point(size = 2) +
+  geom_errorbar(aes(ymin = y - se, ymax = y + se), width = .5, linetype = "solid") +
+  facet_wrap(~ condition) +
+  scale_shape_discrete(labels = c("Submitted", "Quit"), name = NULL) +
+  scale_linetype_discrete(labels = c("Submitted", "Quit"), name = NULL) +
+  labs(x = "Response time (s)", y = "Confidence (%)") +
+  theme_classic() + theme(legend.position = "bottom")
+```
+
+Table 5 summarises the mixed models. In the first model (Model 1), with log response time centered at the grand mean, confidence fell with time for both submitted ($-12.17$ points per unit of log RT) and quit trials ($-6.61$, $p < .001$). However, this slope mixes two sources of variation (whether a trial was slow for that participant, and whether a participant was slow in general), Model 3 separated the two. The within-person slope for quit trials was smaller ($-4.21$, $p = .002$), indicating that part of the original slope reflected differences between participants. 
+
+Allowing the slopes to differ by condition improved the fit (Model 4 vs. Model 3: $\chi^2(6) = 15.19$, $p = .019$). This improvement came mainly from submitted trials, where confidence fell more steeply in the efficiency condition. The quit slopes were negative in every condition but did not reach significance in any single one. They did not differ between conditions (all pairwise $p > .46$). Averaged across conditions, the quit slope remained reliably negative ($-4.12$, $p = .003$): about 3 confidence points per doubling of response time. With grand-mean centering (Model 2), the quit slopes were significant in each condition separately. This shows that per-condition tests are sensitive to how participant differences are handled, whereas the averaged within-person effect is robust to it.
+
+```{r lmer, include=FALSE}
+# Model 1 - including the main effect of experimental condition as where "balanced" condition is the reference group
+
+model_1 <- lmer(confidence ~ logtime_c * withhold + condition + (1 + logtime_c | pid) + (1 | item),
+                    data = data_lmer)
+summary(model_1)
+emtrends(model_1, ~ withhold, var = "logtime_c", at = list(withhold = c(0, 1))) %>% test()
+
+# Model 2 - including the interaction with experimental condition
+
+model_2 <- lmer(confidence ~ logtime_c * withhold * condition +
+              (1 + logtime_c | pid) + (1 | item),
+            data = data_lmer)
+
+summary(model_2)
+anova(model_1, model_2)
+emtrends(model_2, ~ withhold | condition, var = "logtime_c",
+         at = list(withhold = c(0, 1))) %>% test()
+
+# Do the withhold slopes differ between conditions?
+emtrends(model_2, ~ condition | withhold, var = "logtime_c",
+         at = list(withhold = c(0, 1))) %>% pairs()
+
+# Model 3 - Within-between avg.
+
+data_lmer <- data_lmer %>%
+  group_by(pid) %>%
+  mutate(logtime_w = logtime - mean(logtime),        # within-person
+         logtime_b = mean(logtime)) %>% ungroup() %>% # person's average
+  mutate(logtime_b = logtime_b - mean(logtime_b))
+
+model_3 <- lmer(confidence ~ logtime_w * withhold + logtime_b + condition +
+                   (1 + logtime_w | pid) + (1 | item), data = data_lmer)
+emtrends(model_3, ~ withhold, var = "logtime_w",
+         at = list(withhold = c(0, 1))) %>% test()
+
+# Model 4 - Within-between avg. with interactions
+
+model_4 <- lmer(confidence ~ logtime_w * withhold * condition + logtime_b +
+                    (1 + logtime_w | pid) + (1 | item), data = data_lmer)
+
+anova(model_3, model_4) 
+
+emtrends(model_4, ~ withhold | condition, var = "logtime_w",
+         at = list(withhold = c(0, 1))) %>% test()
+
+# Withhold slope averaged over conditions, from the interaction model
+emtrends(model_4, ~ withhold, var = "logtime_w",
+         at = list(withhold = c(0, 1))) %>% test()
+
+# CIs
+emtrends(model_4, ~ withhold | condition, var = "logtime_w",
+         at = list(withhold = c(0, 1))) %>% confint()
+```
+
+```{r tab-5}
+# pull slopes (with SE and p) out of an emtrends result
+get_slopes <- function(em) {
+  s <- as.data.frame(summary(em, infer = TRUE))
+  names(s)[grep("trend", names(s))] <- "trend"   # same column name for every model
+  s
+}
+
+at01 <- list(withhold = c(0, 1))
+m1  <- get_slopes(emtrends(model_1, ~ withhold, var = "logtime_c", at = at01))
+m3  <- get_slopes(emtrends(model_3, ~ withhold, var = "logtime_w", at = at01))
+m4c <- get_slopes(emtrends(model_4, ~ withhold | condition, var = "logtime_w", at = at01))
+m4a <- get_slopes(emtrends(model_4, ~ withhold, var = "logtime_w", at = at01))
+
+# one table row: submitted slope (SE), quit slope (SE), quit p
+make_row <- function(label, s) {
+  sub  <- s[s$withhold == 0, ]
+  quit <- s[s$withhold == 1, ]
+  data.frame(Model     = label,
+             Submitted = sprintf("%.2f (%.2f)", sub$trend, sub$SE),
+             Quit      = sprintf("%.2f (%.2f)", quit$trend, quit$SE),
+             p         = ifelse(quit$p.value < .001, "< .001", sprintf("%.3f", quit$p.value)))
+}
+
+tab5 <- rbind(
+  make_row("Model 1: grand-mean centered", m1),
+  make_row("Model 3: within-person",       m3),
+  make_row("Model 4: balanced",            m4c[m4c$condition == "balanced", ]),
+  make_row("Model 4: efficiency",          m4c[m4c$condition == "efficiency", ]),
+  make_row("Model 4: loss",                m4c[m4c$condition == "loss", ]),
+  make_row("Model 4: averaged over conditions", m4a))
+
+knitr::kable(tab5, booktabs = TRUE, row.names = FALSE, align = "lrrr",
+             col.names = c("Model", "Submitted: slope (SE)", "Quit: slope (SE)", "Quit: p"),
+             caption = "Slopes of confidence on log response time from the linear mixed models (confidence points per unit of log RT). All models include random intercepts and slopes for participants and random intercepts for problems; Models 3 and 4 also include the participant's mean log RT.")
+```
+
+Figure below shows the estimates of Model 4 together with the individual trials. The quit line slopes downward, but the trials are widely scattered around it, which illustrates why the per-participant correlations, each based on few trials, failed to detect the slope.
+
+```{r lmer-fig, fig.width = 7, fig.height = 3, fig.cap = "Estimates from Model 4 (lines, with 95\\% confidence bands) and individual trials (points), by condition. Response time is shown on a log scale."}
+grand <- mean(tapply(data_lmer$logtime, data_lmer$pid, mean))
+rt_range <- range(data_lmer$time) / 1000
+sec_grid <- exp(seq(log(rt_range[1]), log(rt_range[2]), length.out = 60))
+
+pred <- emmeans(model_4, ~ logtime_w * withhold | condition,
+                at = list(logtime_w = log(sec_grid * 1000) - grand,
+                          logtime_b = 0, withhold = c(0, 1))) %>%
+  summary(infer = TRUE) %>% as.data.frame() %>%
+  mutate(rt_s = exp(logtime_w + grand) / 1000)
+
+cols <- c("0" = "steelblue", "1" = "darkorange")
+
+ggplot() +
+  geom_jitter(data = data_lmer, aes(time / 1000, confidence, colour = factor(withhold)),
+              alpha = .15, width = 0, height = 1.5, size = .6) +
+  geom_ribbon(data = pred, aes(rt_s, ymin = asymp.LCL, ymax = asymp.UCL,
+                               fill = factor(withhold)), alpha = .25) +
+  geom_line(data = pred, aes(rt_s, emmean, colour = factor(withhold)), linewidth = 1) +
+  facet_wrap(~ condition) +
+  scale_x_log10(breaks = c(3, 5, 10, 20, 40, 60)) +
+  scale_colour_manual(values = cols, labels = c("Submitted", "Quit"), name = NULL) +
+  scale_fill_manual(values = cols, labels = c("Submitted", "Quit"), name = NULL) +
+  labs(x = "Response time (s, log scale)", y = "Confidence (%)") +
+  theme_classic() + theme(legend.position = "bottom")
+```
+
+To summarize, using all trials and accounting for differences between participants and problems reveals a small but reliable decline in confidence with time on quit trials, which the original analysis missed. As argued in Section 2, however, this describes the average confidence of trials that ended in a quit, not the location of the opt-out criterion. The next two analyses address the criterion more directly.
+
+## Logistic mixed model: the boundary between quitting and submitting
+
+```{r glmm, include=FALSE}
+data_logit <- data_lmer %>%
+  group_by(pid) %>%
+  mutate(conf_w = confidence - mean(confidence),   # within: vs. own average
+         conf_b = mean(confidence)) %>%            # between: person's average
+  ungroup() %>%
+  mutate(conf_b    = conf_b - mean(conf_b),
+         conf_w10  = conf_w / 10,                  # per 10 points, for readable coefficients
+         conf_b10  = conf_b / 10)
+
+m_logit <- glmer(withhold ~ conf_w10 + conf_b10 + logtime_w + logtime_b + condition +
+                   (1 | pid) + (1 | item),
+                 data = data_logit, family = binomial,
+                 control = glmerControl(optimizer = "bobyqa"))
+summary(m_logit)
+
+
+m_logit2 <- glmer(withhold ~ conf_w10 * logtime_w + logtime_w * condition +
+                    conf_b10 + logtime_b + (1 | pid) + (1 | item),
+                  data = data_logit, family = binomial,
+                  control = glmerControl(optimizer = "bobyqa"))
+anova(m_logit, m_logit2)
+summary(m_logit2)
+```
+
+Table 6 shows the logistic model of the decision to quit rather than submit. Confidence was the strongest predictor: each 10-point increase in a participant's confidence, relative to her own average, reduced the odds of quitting by about two-thirds (OR = 0.32). Participants who were more confident overall also quit less (OR = 0.24). At the same confidence, trials that lasted longer than a participant's usual response time were more likely to end in a quit (OR = 2.14 per unit of log RT, $p < .001$). The loss condition increased the odds of quitting (OR = 4.90, $p = .005$), whereas the efficiency condition did not. Adding interactions of response time with confidence and with condition did not significantly improve the model ($\chi^2(3) = 6.56$, $p = .087$), so the simpler model was retained. Participants differed widely in their overall tendency to quit (variance 8.31), whereas problems differed little once confidence was taken into account (variance 0.04).
+
+```{r tab-6}
+co <- summary(m_logit)$coefficients
+tab6 <- data.frame(
+  Estimate = sprintf("%.2f", co[, "Estimate"]),
+  SE       = sprintf("%.2f", co[, "Std. Error"]),
+  OR       = sprintf("%.2f", exp(co[, "Estimate"])),
+  p        = ifelse(co[, "Pr(>|z|)"] < .001, "< .001", sprintf("%.3f", co[, "Pr(>|z|)"])))
+tab6$OR[1] <- ""   # no odds ratio for the intercept
+rownames(tab6) <- c("Intercept",
+                    "Confidence, within person (per 10 points)",
+                    "Confidence, between persons (per 10 points)",
+                    "Log RT, within person",
+                    "Log RT, between persons",
+                    "Efficiency (vs. balanced)",
+                    "Loss (vs. balanced)")
+
+knitr::kable(tab6, booktabs = TRUE, align = "rrrr",
+             caption = "Logistic mixed model of quitting (vs. submitting). OR = odds ratio. Random-intercept variances: participants 8.31, problems 0.04.")
+```
+
+In Figure below eaach curve gives the probability that a trial ends in a quit rather than a submission, as a function of confidence, for a trial of a given length. All cruves show that at low confidence, quitting is almost certain. Note that, however, for longer trials, the curve is shifted to the right, so the same confidence level corresponds to a higher probability of quitting. For example, at 40% confidence, the probability of quitting is about 14% for a 5-second trial but about 44% for a 40-second trial. The point where each curve crosses 50% (marked) is the confidence at which quitting and submitting are equally likely. At lower confidence (to the left of this point), a trial is more likely to end in a quit; at higher confidence, in a submission.
+
+```{r logit-fig, fig.width = 7, fig.height = 3, fig.cap = "Estimated probability of quitting (rather than submitting) as a function of confidence, for trials lasting 5, 10, 20 and 40 s."}
+
+b <- fixef(m_logit)
+person_means <- data_logit %>%
+  group_by(pid) %>%
+  summarise(mc = mean(confidence), ml = mean(logtime))
+grand_conf <- mean(person_means$mc)
+grand_lt   <- mean(person_means$ml)
+cond_shift <- c(balanced = 0,
+                efficiency = b[["conditionefficiency"]],
+                loss = b[["conditionloss"]])
+
+curves <- expand.grid(confidence = 25:100,
+                      rt_s       = c(5, 10, 20, 40),
+                      condition  = c("balanced", "efficiency", "loss")) %>%
+  mutate(lt_w     = log(rt_s * 1000) - grand_lt,
+         log_odds = b[["(Intercept)"]] + cond_shift[as.character(condition)] +
+                    b[["conf_w10"]] * (confidence - grand_conf) / 10 +
+                    b[["logtime_w"]] * lt_w,
+         p_quit   = plogis(log_odds))                 # log odds -> probability
+
+# where each curve crosses 50% (log odds = 0)
+cross <- expand.grid(rt_s = c(5, 10, 20, 40),
+                     condition = c("balanced", "efficiency", "loss")) %>%
+  mutate(lt_w      = log(rt_s * 1000) - grand_lt,
+         eta0      = b[["(Intercept)"]] + cond_shift[as.character(condition)] + b[["logtime_w"]] * lt_w,
+         conf_star = grand_conf + 10 * (-eta0 / b[["conf_w10"]]))
+
+ggplot(curves, aes(confidence, p_quit, colour = factor(rt_s))) +
+  geom_line() +
+  geom_hline(yintercept = .5, linetype = "dotted") +
+  geom_point(data = cross, aes(conf_star, .5, colour = factor(rt_s)), size = 2) +
+  facet_wrap(~ condition) +
+  scale_colour_grey(start = 0.7, end = 0.1, name = "RT (s)") +
+  labs(x = "Confidence (%)", y = "P(quit)") +
+  theme_classic() + theme(legend.position = "bottom")
+
+curves %>% filter(confidence == 40, condition == "balanced", rt_s %in% c(5, 40))
+```
+
+Figure below plots this crossing point continuously against response time. For an average participant in the balanced condition, it rose from about 25% for a 4-second trial to about 40% for a 60-second trial, about 4.7 points per doubling of response time, and it was about 14 points higher in the loss condition. The boundary was about 14 points higher throughout in the loss condition. Participants differed widely in where their boundary lay, reflecting large individual differences in the tendency to quit (variance 8.31). Several participants' boundaries fell below the bottom of the confidence scale, meaning they would rarely quit at any confidence.
+
+```{r fig-10, fig.width = 7, fig.height = 3, fig.cap = "Black: average participant. Grey: individual participants, each shown over their own range of response times. Below the line, quitting is more likely."}
+
+
+
+cond_shift <- c(balanced = 0, efficiency = b[["conditionefficiency"]], loss = b[["conditionloss"]])
+
+# average participant
+grid <- expand.grid(rt_s = exp(seq(log(3), log(60), length.out = 60)),
+                    condition = c("balanced", "efficiency", "loss")) %>%
+  mutate(lt_w      = log(rt_s * 1000) - grand_lt,
+         eta0      = b[["(Intercept)"]] + cond_shift[as.character(condition)] + b[["logtime_w"]] * lt_w,
+         conf_star = grand_conf + 10 * (-eta0 / b[["conf_w10"]]))
+
+# each participant
+re <- ranef(m_logit)$pid %>%
+  tibble::rownames_to_column("pid") %>%
+  rename(u = `(Intercept)`)
+
+people <- data_logit %>%
+  group_by(pid, condition) %>%
+  summarise(mean_conf = mean(confidence), mean_lt = mean(logtime),
+            conf_b10 = first(conf_b10), logtime_b = first(logtime_b),
+            rt_min = min(time) / 1000, rt_max = max(time) / 1000, .groups = "drop") %>%
+  left_join(re, by = "pid")
+
+person_lines <- people %>%
+  tidyr::crossing(rt_s = exp(seq(log(3), log(60), length.out = 40))) %>%
+  filter(rt_s >= rt_min, rt_s <= rt_max) %>%
+  mutate(lt_w      = log(rt_s * 1000) - mean_lt,
+         eta0      = b[["(Intercept)"]] + cond_shift[as.character(condition)] + u +
+                     b[["conf_b10"]] * conf_b10 + b[["logtime_b"]] * logtime_b +
+                     b[["logtime_w"]] * lt_w,
+         conf_star = mean_conf + 10 * (-eta0 / b[["conf_w10"]]))
+
+ggplot() +
+  geom_line(data = person_lines, aes(rt_s, conf_star, group = pid), colour = "grey60", alpha = .3) +
+  geom_line(data = grid, aes(rt_s, conf_star), linewidth = 1) +
+  facet_wrap(~ condition) +
+  scale_x_log10(breaks = c(3, 5, 10, 20, 40, 80)) +
+  coord_cartesian(ylim = c(25, 100)) +
+  labs(x = "Response time (s, log scale)", y = "Confidence (%)") +
+  theme_classic()
+```
+
+However, a limitation to note is that this boundary separates quitting from submitting among trials that had stopped. It is not the boundary between quitting and continuing to think, which is what the opt-out criterion describes (Figure 1). The survival analysis addresses that comparison.
+
+## Survival analysis: the risk of quitting and of submitting over time
+
+The survival models follow each trial from the start of the problem and ask, at any given moment, how likely a trial still in progress is to end in a quit or in a submission. Table below shows the two cause-specific Cox models.
+
+```{r surv-fit, include = FALSE}
+d_surv <- data_logit %>%
+  mutate(rt_s   = time / 1000,      # time to event, in seconds
+         submit = 1 - withhold)     # event indicator for the submit model
+
+# quit model: quitting is the event, submits are censored
+m_cox_q <- coxph(Surv(rt_s, withhold) ~ conf_w10 + conf_b10 + condition + cluster(pid),
+                 data = d_surv)
+# submit model: submitting is the event, quits are censored
+m_cox_s <- coxph(Surv(rt_s, submit) ~ conf_w10 + conf_b10 + condition + cluster(pid),
+                 data = d_surv)
+
+# proportional hazards checks
+zph_q <- cox.zph(m_cox_q)
+zph_s <- cox.zph(m_cox_s)
+
+# robustness: separate baseline for each participant
+m_cox_q_pid <- coxph(Surv(rt_s, withhold) ~ conf_w10 + strata(pid), data = d_surv)
+```
+
+Confidence. Confidence had opposite effects on the two ways of stopping. Each 10-point increase in a participant's confidence, relative to her own average, reduced the hazard of quitting by about 30% (HR = 0.70) and increased the hazard of submitting by about 33% (HR = 1.33). In other words, low-confidence trials ended sooner in a quit, and high-confidence trials ended sooner in a submission. Participants who were more confident overall also quit more slowly (HR = 0.59) and submitted more quickly (HR = 1.17).
+
+Condition. The two incentive schemes affected different processes. The loss condition increased the hazard of quitting (HR = 1.64, $p = .027$) but did not affect the hazard of submitting. The efficiency condition increased the hazard of submitting (HR = 1.57, $p < .001$) and, though not significantly, the hazard of quitting (HR = 1.41). Efficiency thus made participants stop sooner both as submitting and qutting. This may explain why it had no effect in the logistic model: that model only compares the two ways of stopping the trial, and their balance was unchanged.
+
+```{r tab-7}
+hr_col <- function(m) {
+  ci <- summary(m)$conf.int                   # HR and 95% CI
+  p  <- summary(m)$coefficients[, "Pr(>|z|)"] # robust p-values
+  data.frame(HR = sprintf("%.2f [%.2f, %.2f]", ci[, 1], ci[, 3], ci[, 4]),
+             p  = ifelse(p < .001, "< .001", sprintf("%.3f", p)))
+}
+
+tab7 <- cbind(hr_col(m_cox_q), hr_col(m_cox_s))
+colnames(tab7) <- c("Quit: HR [95% CI]", "Quit: p", "Submit: HR [95% CI]", "Submit: p")
+
+rownames(tab7) <- c("Confidence (within)", "Confidence (between)", "Efficiency", "Loss")
+
+knitr::kable(tab7, booktabs = TRUE, align = "rrrr",
+             col.names = c("Quit HR [95% CI]", "p", "Submit HR [95% CI]", "p"),
+             caption = "Table 7. Cause-specific Cox models of the time to quitting and to submitting (cluster robust SEs). Quit model: 1,030 events; submit model: 5,598 events.")
+```
+
+Figure below shows the cumulative baseline hazards for an average trial in the balanced condition. Very few trials ended in either way within the first few sevonds. After that, the two curves behaved differently. The cumulative hazard of submitting rose most steeply between about 5 and 20 s and less steeply afterwards: the risk of submitting peaked early and then declined. The cumulative hazard of quitting rose at a roughly constant rate, close to a straight line, with slight flattening at longer times. So, at a given confidence, the risk of quitting did not increase as time passed, whereas the risk of submitting decreased.
+
+```{r cumhaz-fig, fig.width = 5.5, fig.height = 3.5, fig.cap = "Cumulative baseline hazards of quitting and of submitting, for an average trial (average confidence) in the balanced condition. The slope of each curve is the hazard: the rate at which trials still in progress end in that way. A straight line indicates a constant hazard."}
+nd <- data.frame(conf_w10 = 0, conf_b10 = 0, condition = "balanced")
+sf_q <- survfit(m_cox_q, newdata = nd)
+sf_s <- survfit(m_cox_s, newdata = nd)
+
+bh <- bind_rows(data.frame(time = sf_q$time, cumhaz = sf_q$cumhaz, event = "Quit"),
+                data.frame(time = sf_s$time, cumhaz = sf_s$cumhaz, event = "Submit"))
+
+ggplot(bh, aes(time, cumhaz, colour = event)) +
+  geom_step() +
+  coord_cartesian(xlim = c(0, 60)) +
+  scale_colour_manual(values = c(Submit = "steelblue", Quit = "darkorange"), name = NULL) +
+  labs(x = "Time since problem onset (s)", y = "Cumulative hazard") +
+  theme_classic() + theme(legend.position = "bottom")
+```
+
+Proportional hazards tests indicated that the effects were not perfectly constant over time. In the quit model, the violation for within-person confidence was small ($\chi^2(1) = 5.03$, $p = .025$). In the submit model, the violation for confidence was large ($\chi^2(1) = 129.1$, $p < .001$): the effect of confidence on submitting changed over the course of a trial. Condition also violated the assumption in both models ($p < .001$).
+
+# Discussion
+
+This report reanalysed Experiment 2 of Ackerman (2026) which tests whether opt-out is independent of time (i.e. criterion is flat).
+
+The four analyses gave a consistent picture. The original correlations replicated exactly. However, a linear mixed model that used all trials and accounted for differences between participants and problems found a small, reliable decline in confidence with time on quit trials. A logistic mixed model showed that, at the same confidence, longer trials were more likely to end in a quit than in a submission: the confidence level at which the two were equally likely rose by about 4.7 points per doubling of response time. The survival models located the source of this rise. At a given confidence, the risk of quitting stayed roughly constant over time, while the risk of submitting peaked early and then declined. Late stops were more often quits not because quitting became more likely, but because submitting became less likely.
+
+What does this mean for the claim that opt-out criterion is flat? I have argued that the original test cannot support the conclusions drawn from the data for several reasons: a non-significant correlation is not evidence of no effect and more importantly, correlational or mixed model analyses that model the average confidence on quit trials is not a test of the criterion. The survival analysis, which compares quitting with continuing to think at each moment, gives the closest test available in these data. Its result, however, a roughly constant risk of quitting at a given confidence, is broadly consistent with a flat criterion claim in Ackerman (2026).
+
+Formal models of optimal stopping (Analytis et al., 2019) as well as psychological theories (Charnov, 1976; Metcalfe & Kornell, 2005; Kurzban et al. 2013) would predict that the quit threshold should rise as time is invested to reflect time and cognitive costs. The data do not show such a rise in the risk of quitting. I would argue that this does not rule it out, for three reasons. First, the opt-out criterion is defined on confidence during thinking, but confidence was rated only once, after an answer had been selected. The models compare trials by how confident people were at the end, not at each moment. Second, participants differed greatly in how readily they quit, and people who quit easily drop out early. The trials still in progress late therefore come mostly from persistent participants, which can make a rising risk for each person look flat for the group. Third, participants had to select an answer before quitting, so quitting was a decision about an answer already chosen, not a choice that could be made at any moment.
+
+Future directions. Testing whether the opt-out criterion is flat or rising requires measuring confidence during thinking, for example by asking for ratings at regular intervals, and allowing people to quit at any moment without first selecting an answer. With such data, confidence could enter a survival model as a variable that changes over time. 
+
+Conclusion. The near-zero correlation in Ackerman (2026) is a weak test of the claim that the opt-out criterion is flat. Analysed as time-to-event data, the experiment shows that the risk of quitting at a given confidence stays roughly constant over time, while the risk of submitting declines. Whether people use a flat or a rising quit threshold remains an open question for future research.
+
+# References
+
+Ackerman, R. (2014). The diminishing criterion model for metacognitive regulation of time investment. Journal of Experimental Psychology: General, 143(3), 1349–1368. https://doi.org/10.1037/a0035098
+
+Ackerman, R. (2026). It's time to opt out: Metacognitive analysis of time regulation under uncertainty. Journal of Experimental Psychology: Learning, Memory, and Cognition. Advance online publication. https://doi.org/10.1037/xlm0001640
+
+Analytis, P. P., Wu, C. M., & Gelastopoulos, A. (2019). Make-or-break: Chasing risky goals or settling for safe rewards? Cognitive Science, 43(7), e12743. https://doi.org/10.1111/cogs.12743
+
+Arkes, H. R., & Blumer, C. (1985). The psychology of sunk cost. Organizational Behavior and Human Decision Processes, 35(1), 124–140. https://doi.org/10.1016/0749-5978(85)90049-4
+
+Charnov, E. L. (1976). Optimal foraging, the marginal value theorem. Theoretical Population Biology, 9(2), 129–136. https://doi.org/10.1016/0040-5809(76)90040-X
+
+Cox, D. R. (1972). Regression models and life-tables. Journal of the Royal Statistical Society: Series B (Methodological), 34(2), 187–220. https://doi.org/10.1111/j.2517-6161.1972.tb00899.x
+
+Kurzban, R., Duckworth, A., Kable, J. W., & Myers, J. (2013). An opportunity cost model of subjective effort and task performance. Behavioral and Brain Sciences, 36(6), 661–679. https://doi.org/10.1017/S0140525X12003196
+
+Metcalfe, J., & Kornell, N. (2005). A region of proximal learning model of study time allocation. Journal of Memory and Language, 52(4), 463–477. https://doi.org/10.1016/j.jml.2004.12.001
+
+
+
+
+
+
+
+
+
+
